@@ -1,7 +1,9 @@
 import dns from 'node:dns';
-try {
-  dns.setServers(['8.8.8.8', '8.8.4.4', '1.1.1.1']);
-} catch (e) {}
+if (process.platform === 'win32' || process.env.CUSTOM_DNS === 'true') {
+  try {
+    dns.setServers(['8.8.8.8', '8.8.4.4', '1.1.1.1']);
+  } catch (e) {}
+}
 
 import http from 'http';
 import express from 'express';
@@ -38,68 +40,84 @@ import Batch from './models/Batch.js';
 async function seedOnStartup() {
   const BATCH_NAMES = ['B-26', 'B-27', 'B-28', 'B-29', 'B-30', 'B-31'];
 
-  const trainersToSeed = [
-    {
+  const trainersToSeed = [];
+  if (env.TRAINER_EMAIL && env.TRAINER_PASSWORD) {
+    trainersToSeed.push({
       firstName: env.TRAINER_FIRST_NAME || 'Shubham',
       lastName: env.TRAINER_LAST_NAME || 'Gayke',
-      email: (env.TRAINER_EMAIL || 'trainer@mentoresolution.com').toLowerCase(),
-      password: env.TRAINER_PASSWORD || 'Trainer@123456',
+      email: env.TRAINER_EMAIL.toLowerCase(),
+      password: env.TRAINER_PASSWORD,
       role: 'trainer',
       allowedCategories: undefined, // full access
       canUploadNotes: true,
-    },
-    {
-      firstName: 'Shrikant',
-      lastName: 'Somwanshi',
-      email: 'shrikant.somwanshi@mentoresolution.com',
-      password: 'Trainer@123456',
-      role: 'trainer',
-      allowedCategories: ['Linux Lectures', 'AWS Lectures'],
-      canUploadNotes: true,
-    },
-    {
-      firstName: 'Suraj',
-      lastName: 'Bele',
-      email: 'suraj.bele@mentoresolution.com',
-      password: 'Trainer@123456',
-      role: 'trainer',
-      allowedCategories: ['DevOps Lectures'],
-      canUploadNotes: true,
-    },
-  ];
+    });
+  }
+
+  const secondaryPass = process.env.SECONDARY_TRAINER_PASSWORD;
+  if (secondaryPass) {
+    trainersToSeed.push(
+      {
+        firstName: 'Shrikant',
+        lastName: 'Somwanshi',
+        email: 'shrikant.somwanshi@mentoresolution.com',
+        password: secondaryPass,
+        role: 'trainer',
+        allowedCategories: ['Linux Lectures', 'AWS Lectures'],
+        canUploadNotes: true,
+      },
+      {
+        firstName: 'Suraj',
+        lastName: 'Bele',
+        email: 'suraj.bele@mentoresolution.com',
+        password: secondaryPass,
+        role: 'trainer',
+        allowedCategories: ['DevOps Lectures'],
+        canUploadNotes: true,
+      }
+    );
+  }
 
   try {
     let primaryTrainer = null;
 
+    // Insert only if missing ($setOnInsert preserves existing passwords and 2FA across restarts)
     for (const t of trainersToSeed) {
       const passwordHash = await User.hashPassword(t.password);
       const trainerDoc = await User.findOneAndUpdate(
         { email: t.email },
         {
-          firstName: t.firstName,
-          lastName: t.lastName,
-          email: t.email,
-          passwordHash,
-          role: t.role,
-          allowedCategories: t.allowedCategories,
-          canUploadNotes: t.canUploadNotes,
-          twoFactorEnabled: false,
-          twoFactorSecret: null,
+          $setOnInsert: {
+            firstName: t.firstName,
+            lastName: t.lastName,
+            email: t.email,
+            passwordHash,
+            role: t.role,
+            allowedCategories: t.allowedCategories,
+            canUploadNotes: t.canUploadNotes,
+            twoFactorEnabled: false,
+            twoFactorSecret: null,
+          },
         },
         { upsert: true, new: true, setDefaultsOnInsert: true }
       );
       if (!primaryTrainer) primaryTrainer = trainerDoc;
     }
 
-    for (const name of BATCH_NAMES) {
-      await Batch.findOneAndUpdate(
-        { name },
-        { name, trainer: primaryTrainer._id },
-        { upsert: true, new: true, setDefaultsOnInsert: true }
-      );
+    if (!primaryTrainer) {
+      primaryTrainer = await User.findOne({ role: 'trainer' }).sort({ createdAt: 1 });
     }
 
-    console.log('🌱 Auto-seed complete (trainers + batches).');
+    if (primaryTrainer) {
+      for (const name of BATCH_NAMES) {
+        await Batch.findOneAndUpdate(
+          { name },
+          { $setOnInsert: { name, trainer: primaryTrainer._id } },
+          { upsert: true, new: true, setDefaultsOnInsert: true }
+        );
+      }
+    }
+
+    console.log('🌱 Auto-seed check complete.');
   } catch (err) {
     console.error('⚠️  Auto-seed failed (non-fatal):', err.message);
   }
@@ -166,7 +184,10 @@ async function bootstrap() {
   app.use(express.json({ limit: '20mb' }));
   app.use(express.urlencoded({ extended: true }));
   app.use(cookieParser());
-  app.use(morgan('dev'));
+  morgan.token('safe-url', (req) =>
+    (req.originalUrl || req.url).replace(/([?&]token=)[^&]+/gi, '$1[REDACTED]')
+  );
+  app.use(morgan(':method :safe-url :status :response-time ms - :res[content-length]'));
   app.use(mongoSanitize());
 
   // 5. Health-check (for Render uptime & status monitoring)
@@ -189,26 +210,29 @@ async function bootstrap() {
 
   // 9. Listen
   const PORT = env.PORT || 5000;
-  server.listen(PORT, '0.0.0.0', () => {
+  const HOST = process.env.HOST || '0.0.0.0';
+  server.listen(PORT, HOST, () => {
     console.log(
-      `\n🚀 Mentore Solution LMS server running on port ${PORT} (${env.NODE_ENV})\n`
+      `\n🚀 Mentore Solution LMS server running on ${HOST}:${PORT} (${env.NODE_ENV})\n`
     );
 
-    // 10. Self-heartbeat to keep Render instance active
-    const renderExternalUrl =
-      process.env.RENDER_EXTERNAL_URL || 'https://learning-management-system-h1ct.onrender.com';
-
-    if (env.NODE_ENV === 'production' && renderExternalUrl) {
-      const PING_INTERVAL_MS = 12 * 60 * 1000; // 12 minutes (Render timeout is 15 minutes)
+    // 10. Opt-in self-heartbeat (disabled by default so free containers sleep cleanly when idle)
+    const selfPingUrl = process.env.SELF_PING_URL;
+    if (
+      env.NODE_ENV === 'production' &&
+      process.env.ENABLE_SELF_HEARTBEAT === 'true' &&
+      selfPingUrl
+    ) {
+      const PING_INTERVAL_MS = 12 * 60 * 1000;
       setInterval(async () => {
         try {
-          const pingUrl = `${renderExternalUrl.replace(/\/+$/, '')}/health`;
+          const pingUrl = `${selfPingUrl.replace(/\/+$/, '')}/health`;
           const res = await fetch(pingUrl);
           if (res.ok) {
             console.log(`💓 [Heartbeat] Successfully pinged self at ${pingUrl}`);
           }
         } catch (err) {
-          console.warn(`⚠️ [Heartbeat] Self-ping notice:`, err.message);
+          console.warn('⚠️ [Heartbeat] Self-ping notice:', err.message);
         }
       }, PING_INTERVAL_MS);
     }

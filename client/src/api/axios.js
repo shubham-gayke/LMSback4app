@@ -50,7 +50,7 @@ export function getApiBaseUrl() {
 
 /**
  * Constructs a full API URL for static assets, streams, or downloads.
- * Example: apiUrl('/api/stream/123/video') -> 'https://server.onrender.com/api/stream/123/video?token=...'
+ * Example: apiUrl('/api/stream/123/video') -> 'https://api.yourdomain.com/api/stream/123/video?token=...'
  */
 export function apiUrl(path = '') {
   const base = getApiBaseUrl();
@@ -67,7 +67,7 @@ export function apiUrl(path = '') {
 }
 
 /**
- * Non-blocking background ping to wake up Render server on page load.
+ * Non-blocking background ping to wake up backend container on page load.
  */
 export function warmUpServer() {
   const base = getApiBaseUrl();
@@ -86,7 +86,7 @@ const api = axios.create({
 
 let wakingUpToastId = null;
 
-// Request interceptor — attach Bearer token and query param for mobile browsers (iOS Safari & Android)
+// Request interceptor — attach Bearer JWT header cleanly (avoids exposing JWTs in URL logs)
 api.interceptors.request.use(
   (config) => {
     const token = tokenStorage.get();
@@ -96,12 +96,6 @@ api.interceptors.request.use(
         config.headers.set('Authorization', `Bearer ${token}`);
       } else {
         config.headers.Authorization = `Bearer ${token}`;
-      }
-
-      // Query param fallback — guarantees authentication even if iOS Safari or iCloud Private Relay blocks headers/cookies
-      config.params = config.params || {};
-      if (!config.params.token) {
-        config.params.token = token;
       }
     }
     return config;

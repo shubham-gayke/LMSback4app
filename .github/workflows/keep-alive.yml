@@ -1,15 +1,22 @@
-name: Keep Render Server Alive
+name: Backend Health Check (Manual)
 
 on:
-  schedule:
-    # Run every 10 minutes to prevent Render free instance spin-down
-    - cron: '*/10 * * * *'
-  workflow_dispatch: # Allows manual trigger from GitHub Actions tab
+  workflow_dispatch:
+    inputs:
+      health_url:
+        description: 'Backend /health endpoint URL to ping'
+        required: false
+        default: ''
 
 jobs:
   ping:
     runs-on: ubuntu-latest
     steps:
-      - name: Ping Render Backend Health Endpoint
+      - name: Ping Backend Health Endpoint
         run: |
-          curl -s -f --max-time 60 https://learning-management-system-h1ct.onrender.com/health || echo "Ping dispatched"
+          TARGET="${{ github.event.inputs.health_url || vars.BACKEND_HEALTH_URL }}"
+          if [ -z "$TARGET" ]; then
+            echo "No health_url or BACKEND_HEALTH_URL configured; skipping ping."
+            exit 0
+          fi
+          curl -s -f --max-time 60 "$TARGET" || echo "Ping dispatched"

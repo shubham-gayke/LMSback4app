@@ -35,7 +35,11 @@ const errorHandler = (err, _req, res, _next) => {
 
   const statusCode = error.statusCode || err.statusCode || 500;
 
-  console.error('ERROR 💥', err);
+  if (statusCode >= 500 || !err.isOperational) {
+    console.error('ERROR 💥', err);
+  } else if (statusCode !== 401) {
+    console.warn(`⚠️ [${statusCode}] ${error.message}`);
+  }
 
   res.status(statusCode).json({
     success: false,

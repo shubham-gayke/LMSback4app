@@ -38,17 +38,25 @@ export default function Navbar({ onToggleSidebar }) {
     return () => window.removeEventListener('scroll', handleScroll);
   }, []);
 
-  // Fetch unread count
+  // Fetch unread count (Socket.IO handles live increments; fallback poll runs only while tab is visible)
   useEffect(() => {
     if (!user) return;
     const fetchUnread = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       getUnreadNotificationsCount()
         .then((res) => setUnreadCount(res.data?.unreadCount || 0))
         .catch(() => {});
     };
     fetchUnread();
-    const interval = setInterval(fetchUnread, 30000);
-    return () => clearInterval(interval);
+    const interval = setInterval(fetchUnread, 180000);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') fetchUnread();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   }, [user]);
 
   // Real-time notification updates

@@ -1,15 +1,35 @@
 import fs from 'fs/promises';
-import { existsSync, createWriteStream } from 'fs';
+import { existsSync } from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 import ffmpeg from 'fluent-ffmpeg';
-import ffmpegStatic from 'ffmpeg-static';
-import ffprobeStatic from 'ffprobe-static';
 import storageService from './storageService.js';
 
-// Configure fluent-ffmpeg binaries
-ffmpeg.setFfmpegPath(ffmpegStatic);
-ffmpeg.setFfprobePath(ffprobeStatic.path);
+let ffmpegConfigured = false;
+
+/**
+ * Lazy-load optional ffmpeg/ffprobe binaries so lightweight containers
+ * (e.g. Back4App / FreeBSD hosts) can start cleanly without bundling heavy binaries.
+ */
+async function ensureFfmpegConfigured() {
+  if (ffmpegConfigured) return;
+
+  try {
+    const ffmpegMod = await import('ffmpeg-static');
+    if (ffmpegMod.default) ffmpeg.setFfmpegPath(ffmpegMod.default);
+  } catch {
+    if (process.env.FFMPEG_PATH) ffmpeg.setFfmpegPath(process.env.FFMPEG_PATH);
+  }
+
+  try {
+    const ffprobeMod = await import('ffprobe-static');
+    if (ffprobeMod.default?.path) ffmpeg.setFfprobePath(ffprobeMod.default.path);
+  } catch {
+    if (process.env.FFPROBE_PATH) ffmpeg.setFfprobePath(process.env.FFPROBE_PATH);
+  }
+
+  ffmpegConfigured = true;
+}
 
 // Standard resolution ladder
 const RESOLUTIONS = [
@@ -24,7 +44,8 @@ const RESOLUTIONS = [
 /**
  * Probe video to extract duration (seconds) and height/width.
  */
-export function probeVideo(filePath) {
+export async function probeVideo(filePath) {
+  await ensureFfmpegConfigured();
   return new Promise((resolve, reject) => {
     ffmpeg.ffprobe(filePath, (err, metadata) => {
       if (err) return reject(new Error(`ffprobe failed: ${err.message}`));

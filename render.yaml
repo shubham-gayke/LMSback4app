@@ -19,12 +19,12 @@ services:
       - key: JWT_EXPIRES_IN
         value: 1d
       - key: TRAINER_FIRST_NAME
-        value: Shubham
+        sync: false
       - key: TRAINER_LAST_NAME
-        value: Gayke
+        sync: false
       - key: TRAINER_EMAIL
-        value: trainer@mentoresolution.com
+        sync: false
       - key: TRAINER_PASSWORD
-        value: Trainer@123456
+        sync: false
       - key: ALLOW_MULTIPLE_SESSIONS
         value: "false"
